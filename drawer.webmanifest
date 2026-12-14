@@ -1,0 +1,15 @@
+{
+ "name":"나의 앱 서랍",
+ "short_name":"앱 서랍",
+ "lang":"ko",
+ "id":"./",
+ "start_url":"./",
+ "scope":"./",
+ "display":"standalone",
+ "theme_color":"#4054d4",
+ "background_color":"#f3f6fc",
+ "icons":[
+  {"src":"./drawer-192.png","sizes":"192x192","type":"image/png","purpose":"any"},
+  {"src":"./drawer-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}
+ ]
+}
