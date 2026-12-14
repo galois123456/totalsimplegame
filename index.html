@@ -195,6 +195,11 @@ input:not([type=checkbox]),select{min-height:44px}
  .cell{height:clamp(92px,25vw,116px)}
  #pins .cell{height:90px}
 }
+#foundApps{max-height:50vh;overflow:auto;margin-bottom:16px}
+#foundApps label{display:flex;align-items:center;gap:12px;padding:12px 4px;border-bottom:1px solid #8899aa44;cursor:pointer;margin:0}
+#foundApps strong{white-space:nowrap;color:#7384ee;font-size:13px}
+#foundApps span{overflow-wrap:anywhere}
+#foundApps input{width:19px;height:19px;flex:none;accent-color:#5264e8}
 </style></head><body><main>
 <header>
  <div class="brand"><h1 id="drawerTitle">나의 앱 서랍</h1></div>
@@ -206,7 +211,7 @@ input:not([type=checkbox]),select{min-height:44px}
  </div>
 </header>
 <nav id="bar" hidden>
- <button class="primary" id="add">＋ 앱 추가</button><button id="addGroup">＋ 폴더</button><button id="rename">제목 편집</button>
+ <button class="primary" id="add">＋ 앱 추가</button><button id="scan">탐색</button><button id="addGroup">＋ 폴더</button><button id="rename">제목 편집</button>
  <button id="download">설정 다운로드</button><button id="reset">서버에서 다시 열기</button>
  <span>아이콘을 끌어 위치를 바꾸거나 폴더에 넣으세요. 한 번 누르면 이름과 색상, 즐겨찾기를 바꿀 수 있습니다.</span>
 </nav>
@@ -254,6 +259,7 @@ input:not([type=checkbox]),select{min-height:44px}
 <div id="statSummary"></div><p id="statNote"></p><div id="statRows"></div>
 <nav class="buttons"><button id="clearStats" class="danger">이 기기 기록 초기화</button></nav>
 </dialog>
+<dialog id="scanner"><h2>앱 탐색</h2><p id="scanStatus" aria-live="polite"></p><div id="foundApps"></div><nav><button onclick="this.closest('dialog').close()">닫기</button><button class="primary" id="restore">선택 추가</button></nav></dialog>
 <dialog id="login"><form id="auth"><h2>관리자 로그인</h2><label>이메일<input type="email" id="email" required autocomplete="username"></label><label>비밀번호<input type="password" id="pw" required autocomplete="current-password"></label><p id="msg">편집을 마치면 로그인 정보가 사라집니다.</p><nav><button type="button" id="back">취소</button><button class="primary">로그인</button></nav></form></dialog>
 <script src="./config.js"></script>
 <script>
@@ -295,9 +301,9 @@ function routeKey(path){
  let u=new URL(href(path),location.href);
  return u.href.replace(/\/index\.html(?=[?#]|$)/,'/');
 }
-function autoScan(tree){
+function autoScan(tree,choices){
  const known=new Set();
- for(const p of [...entries().map(a=>a.path),...cfg.hidden])try{known.add(routeKey(p))}catch{}
+ for(const p of [...entries().map(a=>a.path),...(choices?[]:cfg.hidden)])try{known.add(routeKey(p))}catch{}
  let missed=0;
  for(const f of tree){
   if(f.type&&f.type!=='blob')continue;
@@ -307,6 +313,7 @@ function autoScan(tree){
   const path=directory?parts.join('/'):f.path;
   let key;try{key=routeKey(path)}catch{missed++;continue}
   if(known.has(key))continue;
+  if(choices){choices.push({name:(directory?parts.at(-1):leaf.replace(/\.html?$/i,'')).slice(0,40),path,icon:directory?'📁':'🌐'});known.add(key);continue}
   let i=free();if(i===undefined){missed++;continue}
   const title=directory?parts.at(-1):leaf.replace(/\.html?$/i,'');
   cfg.apps.push({name:title.slice(0,40),path,slot:i,icon:directory?'📁':'🌐',color:palette[i%12]});known.add(key);
@@ -629,7 +636,7 @@ $('remove').onclick=()=>{
   if(!confirm('폴더를 해제하고 안의 앱을 모두 서랍에 배치할까요?'))return;
   detach(a);release(a.items);
  }else{
-  if(!confirm('서랍에서 이 앱을 삭제할까요? GitHub 파일은 유지됩니다.'))return;
+  if(!confirm('서랍에서 이 앱을 삭제할까요? GitHub 파일은 유지되며 편집 → 탐색에서 다시 추가할 수 있습니다.'))return;
   hide(a);detach(a);
  }
  publishEdit()
@@ -649,6 +656,40 @@ token=u.access_token;editing=true;$('login').close();$('find').value='';draw()
 $('reset').onclick=()=>location.reload();
 $('download').onclick=()=>{let a=document.createElement('a');a.download='apps.json';a.href=URL.createObjectURL(new Blob([JSON.stringify(cfg,null,2)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)};
 async function get(url){let res=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(4500)});if(!res.ok)throw Error();return res.json()}
+$('scan').onclick=async()=>{
+ if(!editing||dirty)return;
+ const dlg=$('scanner'),list=$('foundApps'),status=$('scanStatus'),apply=$('restore');
+ list.replaceChildren();apply.disabled=true;status.textContent='GitHub에서 앱을 찾고 있습니다…';
+ const run=Symbol();dlg.run=run;dlg.showModal();
+ let t;
+ try{
+ t=await get('https://api.github.com/repos/'+repo+'/git/trees/main?recursive=1');
+ if(!Array.isArray(t.tree))throw Error();
+ }catch{if(dlg.run===run)status.textContent='GitHub 조회 실패. 잠시 후 다시 탐색하세요.';return}
+ if(!dlg.open||dlg.run!==run)return;
+ const hidden=new Set(),choices=[],limit=100-cfg.apps.length;
+ for(const p of cfg.hidden)try{hidden.add(routeKey(p))}catch{}
+ autoScan(t.tree,choices);
+ const update=()=>{
+ const n=choices.filter(a=>a.box.checked).length;
+ status.textContent=(t.truncated?'일부 파일만 조회했습니다. ':'')+(choices.length?'발견 '+choices.length+'개 · 선택 '+n+'개 · 빈칸 '+limit+'개'+(n>limit?' — 빈칸이 부족합니다.':''):'추가할 HTML 앱이 없습니다.');
+ apply.disabled=!n||n>limit;
+ };
+ for(const a of choices){
+ const row=node('label'),box=node('input');box.type='checkbox';box.onchange=update;a.box=box;
+ row.append(box,node('strong','',hidden.has(routeKey(a.path))?'삭제됨':'새 앱'),node('span','',a.path));list.append(row);
+ }
+ update();
+ apply.onclick=()=>{
+ if(!editing||dirty||apply.disabled)return;
+ const selected=new Set();
+ for(const {box,name,path,icon} of choices)if(box.checked){
+ const slot=free();cfg.apps.push({name,path,icon,slot,color:palette[slot%12]});selected.add(routeKey(path));
+ }
+ cfg.hidden=cfg.hidden.filter(p=>{try{return !selected.has(routeKey(p))}catch{return true}});
+ dlg.close();$('find').value='';save();
+ };
+};
 function confirmDrawer(){
  if(rev!==-1)return true;
  return confirm('새 서랍 '+drawerId+' · '+repo+'\n관리자가 처음 저장할 때 이 ID의 서랍을 만듭니다. 계속할까요?');
